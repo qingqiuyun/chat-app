@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>聊天室 - Chat App</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body {
+      background: #f5f5f5;
+      min-height: 100vh;
+    }
+    .message-animation {
+      animation: messageSlideIn 0.3s ease-out;
+    }
+    @keyframes messageSlideIn {
+      from {
+        opacity: 0;
+        transform: translateY(20px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    .chat-bubble {
+      max-width: 400px;
+      border-radius: 12px;
+      padding: 12px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    .my-message {
+      background: linear-gradient(135deg, #6200ea 0%, #3700b3 100%);
+      color: white;
+      border-radius: 12px 12px 0 12px;
+    }
+    .other-message {
+      background: white;
+      border-radius: 12px 12px 12px 0;
+    }
+    .user-online {
+      width: 10px;
+      height: 10px;
+      background: #4caf50;
+      border-radius: 50%;
+      box-shadow: 0 0 6px 2px rgba(76, 175, 80, 0.4);
+    }
+    .loading-spinner {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      border-radius: 50%;
+      border-top-color: #ffffff;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+  <!-- 登录界面 -->
+  <div id="loginScreen" class="min-vh-100 d-flex align-items-center justify-content-center bg-light">
+    <div class="card shadow p-4" style="max-width: 450px; width: 100%;">
+      <div class="card-body">
+        <div class="text-center mb-4">
+          <h2 class="mb-2">💬 欢迎来到聊天室</h2>
+          <p class="text-muted">输入用户名开始实时聊天</p>
+        </div>
+        <form id="loginForm">
+          <div class="mb-3">
+            <label class="form-label fw-bold">用户名</label>
+            <input type="text" class="form-control form-control-lg" id="username" placeholder="请输入你的用户名" required>
+          </div>
+          <button type="submit" class="btn btn-primary w-100 btn-lg">进入聊天室</button>
+        </form>
+        <div class="mt-4 text-center">
+          <small class="text-muted">支持文本、图片和视频消息</small>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 聊天界面 -->
+  <div id="chatScreen" class="d-none">
+    <div class="container-fluid py-3">
+      <div class="row">
+        <div class="col-md-9 mb-3 mb-md-0">
+          <div class="card h-100 shadow">
+            <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
+              <h5 class="mb-0">💬 聊天室 - <span id="currentUsername"></span></h5>
+              <span class="badge bg-light text-dark" id="onlineCount">0 在线</span>
+            </div>
+            <div class="card-body d-flex flex-column" style="height: calc(100vh - 200px);">
+              <div class="flex-grow-1 overflow-auto mb-3" id="messagesContainer" style="max-height: 60vh;">
+                <!-- 消息将在这里显示 -->
+              </div>
+              <div class="border-top pt-3">
+                <div class="d-flex gap-2">
+                  <input type="file" id="fileInput" accept="image/*,video/*" style="display: none;">
+                  <button type="button" class="btn btn-outline-primary" id="attachBtn" style="min-width: 60px;">
+                    📎
+                  </button>
+                  <input type="text" class="form-control flex-grow-1" id="messageInput" placeholder="输入消息...">
+                  <button type="button" class="btn btn-primary px-4" id="sendBtn">发送</button>
+                </div>
+                <div id="fileInfo" class="mt-2"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="card h-100 shadow">
+            <div class="card-header bg-success text-white d-flex justify-content-between align-items-center">
+              <h5 class="mb-0">👥 在线用户</h5>
+              <span class="badge bg-light text-dark" id="userCount">0</span>
+            </div>
+            <div class="card-body overflow-auto" id="usersContainer" style="max-height: calc(100vh - 250px);">
+              <!-- 用户列表将在这里显示 -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+  <script>
+    const loginScreen = document.getElementById('loginScreen');
+    const chatScreen = document.getElementById('chatScreen');
+    const loginForm = document.getElementById('loginForm');
+    const usernameInput = document.getElementById('username');
+    const currentUsername = document.getElementById('currentUsername');
+    const messagesContainer = document.getElementById('messagesContainer');
+    const usersContainer = document.getElementById('usersContainer');
+    const messageInput = document.getElementById('messageInput');
+    const fileInput = document.getElementById('fileInput');
+    const attachBtn = document.getElementById('attachBtn');
+    const sendBtn = document.getElementById('sendBtn');
+    const fileInfo = document.getElementById('fileInfo');
+    const onlineCount = document.getElementById('onlineCount');
+    const userCount = document.getElementById('userCount');
+
+    let socket;
+    let username = '';
+    let selectedFile = null;
+
+    // 登录
+    loginForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      username = usernameInput.value.trim();
+      if (username) {
+        loginScreen.classList.add('d-none');
+        chatScreen.classList.remove('d-none');
+        currentUsername.textContent = username;
+        connectSocket();
+      }
+    });
+
+    // 连接 Socket.IO
+    function connectSocket() {
+      socket = io('http://localhost:3000');
+
+      socket.on('connect', () => {
+        console.log('Connected to server');
+        socket.emit('join', username);
+      });
+
+      socket.on('message', (msg) => {
+        addMessage(msg);
+      });
+
+      socket.on('users', (userList) => {
+        updateUsers(userList);
+      });
+
+      socket.on('user-joined', (user) => {
+        console.log(`${user.name} joined`);
+      });
+
+      socket.on('user-left', (userId) => {
+        console.log('User left');
+      });
+    }
+
+    // 添加消息
+    function addMessage(msg) {
+      const isMyMessage = msg.user === username;
+      const messageDiv = document.createElement('div');
+      messageDiv.className = `mb-3 message-animation ${isMyMessage ? 'text-end' : 'text-start'}`;
+
+      let content = '';
+      if (msg.type === 'text') {
+        content = `<p class="mb-2">${msg.text}</p>`;
+      } else if (msg.type === 'image') {
+        content = `
+          <div class="mb-2">
+            <img src="${msg.fileUrl}" alt="${msg.text}" class="img-fluid" style="max-height: 300px; border-radius: 8px;">
+            <p class="mb-0 mt-2 small">${msg.text}</p>
+          </div>
+        `;
+      } else if (msg.type === 'video') {
+        content = `
+          <div class="mb-2">
+            <video src="${msg.fileUrl}" controls style="max-height: 300px; border-radius: 8px;"></video>
+            <p class="mb-0 mt-2 small">${msg.text}</p>
+          </div>
+        `;
+      }
+
+      messageDiv.innerHTML = `
+        <div class="d-inline-block">
+          <span class="badge bg-${isMyMessage ? 'primary' : 'secondary'} mb-2">${msg.user}</span>
+          <div class="chat-bubble ${isMyMessage ? 'my-message' : 'other-message'}">
+            ${content}
+            <small class="${isMyMessage ? 'text-white-50' : 'text-muted'}">${new Date(msg.timestamp).toLocaleTimeString()}</small>
+          </div>
+        </div>
+      `;
+
+      messagesContainer.appendChild(messageDiv);
+      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    }
+
+    // 更新用户列表
+    function updateUsers(users) {
+      usersContainer.innerHTML = users.map(user => `
+        <div class="mb-2 p-3 rounded ${user.name === username ? 'bg-primary bg-opacity-10 border border-primary' : 'bg-light'}">
+          <div class="d-flex align-items-center">
+            <div class="flex-grow-1">
+              <strong class="${user.name === username ? 'text-primary' : ''}">${user.name}</strong>
+              ${user.name === username ? '<span class="badge bg-primary ms-2" style="font-size: 0.7rem;">你</span>' : ''}
+            </div>
+            <div class="user-online"></div>
+          </div>
+        </div>
+      `).join('');
+
+      onlineCount.textContent = `${users.length} 在线`;
+      userCount.textContent = users.length;
+    }
+
+    // 发送消息
+    function sendMessage() {
+      if (selectedFile) {
+        uploadFile();
+      } else if (messageInput.value.trim()) {
+        const msg = {
+          id: Date.now().toString(),
+          user: username,
+          text: messageInput.value,
+          type: 'text',
+          timestamp: new Date()
+        };
+        socket.emit('message', msg);
+        messageInput.value = '';
+      }
+    }
+
+    // 上传文件
+    async function uploadFile() {
+      if (!selectedFile) return;
+
+      const formData = new FormData();
+      formData.append('file', selectedFile);
+
+      attachBtn.innerHTML = '<span class="loading-spinner"></span>';
+
+      try {
+        const response = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          const fileType = selectedFile.type.startsWith('image') ? 'image' : 'video';
+          
+          const msg = {
+            id: Date.now().toString(),
+            user: username,
+            text: selectedFile.name,
+            type: fileType,
+            fileUrl: data.url,
+            timestamp: new Date()
+          };
+          
+          socket.emit('message', msg);
+          selectedFile = null;
+          fileInput.value = '';
+          attachBtn.innerHTML = '📎';
+          fileInfo.innerHTML = '';
+        }
+      } catch (error) {
+        console.error('Upload failed:', error);
+        attachBtn.innerHTML = '📎';
+      }
+    }
+
+    // 事件监听
+    sendBtn.addEventListener('click', sendMessage);
+    messageInput.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') sendMessage();
+    });
+
+    attachBtn.addEventListener('click', () => fileInput.click());
+
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        selectedFile = e.target.files[0];
+        attachBtn.innerHTML = '✓';
+        fileInfo.innerHTML = `<small class="text-muted">已选择: ${selectedFile.name} (${(selectedFile.size / 1024).toFixed(2)} KB)</small>`;
+      }
+    });
+  </script>
+</body>
+</html>
